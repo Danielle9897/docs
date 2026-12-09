@@ -1,0 +1,86 @@
+import Admonition from '@theme/Admonition';
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+import CodeBlock from '@theme/CodeBlock';
+
+<Admonition type="note" title="">
+
+* Upon document creation, providing a collection name with a pipe symbol (`|`) 
+  will cause the server to generate an ID for the new document called an **identity**.  
+  E.g. `companies|`
+ 
+* The identity document ID is unique across the entire cluster within the database scope.  
+  It is composed of the provided collection name and an integer value that is continuously incremented.
+
+* Identity values can also be managed from the Studio [identities](../../manage-identities-from-studio.mdx) view.
+
+* `GetIdentitiesOperation` returns an associative array that maps identity prefixes to their current counter values.
+
+<Admonition type="info" title="">
+Learn more about identities in:
+
+* [Document identifier generation - Identity ID](../../overview.mdx)
+* [Working with document identifiers](../../overview.mdx)
+
+</Admonition>
+
+* In this page:
+
+  * [Get identities operation](../get-identities.mdx#get-identities-operation)
+  * [Syntax](../get-identities.mdx#syntax)
+
+</Admonition>
+## Get identities operation 
+
+<TabItem value="get_identities" label="get_identities">
+<CodeBlock language="php">
+{`// Create a document with an identity ID:
+// ======================================
+
+$session = $store->openSession();
+try \{
+    // Request the server to generate an identity ID for the new document. Pass:
+    //   * The entity to store
+    //   * The collection name with a pipe (|) postfix
+    $company = new Company();
+    $company->setName("RavenDB");
+    $session->store($company, "companies|");
+
+    // If this is the first identity created for this collection,
+    // and if the identity value was not customized
+    // then a document with an identity ID "companies/1" will be created
+    $session->saveChanges();
+\} finally \{
+    $session->close();
+\}
+
+// Get identities information:
+// ===========================
+
+// Define the get identities operation
+$getIdentitiesOp = new GetIdentitiesOperation();
+
+// Execute the operation by passing it to Maintenance.Send
+/** @var array $identities */
+$identities = $store->maintenance()->send($getIdentitiesOp);
+
+// Results
+$latestIdentityValue = $identities["companies|"]; // => value will be 1
+`}
+</CodeBlock>
+</TabItem>
+
+
+
+## Syntax 
+
+<TabItem value="syntax" label="syntax">
+<CodeBlock language="php">
+{`GetIdentitiesOperation();
+`}
+</CodeBlock>
+</TabItem>
+
+
+
+

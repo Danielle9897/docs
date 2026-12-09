@@ -1,0 +1,229 @@
+import Admonition from '@theme/Admonition';
+import Panel from '@site/src/components/Panel';
+
+<Admonition type="note" title="">
+
+* Client conventions determine how the client builds a document ID:
+  which member of the entity holds it, what prefix it starts with,
+  and which generator produces it.
+
+* Set these conventions on the document store before calling `Initialize`.
+  For the full list of client conventions, see
+  [Conventions](../../../client-api/configuration/conventions.mdx).
+
+* For rules that apply to all document IDs, including length limits and case sensitivity,
+  see the [Document ID overview](../../../documents/document-identifiers/overview.mdx).
+
+* In this article:
+   * [Conventions for all entities](#conventions-for-all-entities)
+      * [TransformTypeCollectionNameToDocumentIdPrefix](#transformtypecollectionnametodocumentidprefix)
+      * [FindIdentityProperty](#findidentityproperty)
+      * [FindIdentityPropertyNameFromCollectionName](#findidentitypropertynamefromcollectionname)
+      * [IdentityPartsSeparator](#identitypartsseparator)
+      * [AsyncDocumentIdGenerator](#asyncdocumentidgenerator)
+   * [Register a convention for a specific type](#register-a-convention-for-a-specific-type)
+   * [Inheritance](#inheritance)
+
+</Admonition>
+
+<Panel heading="Conventions for all entities">
+
+These conventions apply to every entity the client stores.
+Each one links to its signature and default value in the
+[conventions](../../../client-api/configuration/conventions.mdx) article.
+
+### TransformTypeCollectionNameToDocumentIdPrefix
+
+A collection name is not used as the ID prefix directly.
+[TransformTypeCollectionNameToDocumentIdPrefix](../../../client-api/configuration/conventions.mdx#transformtypecollectionnametodocumentidprefix)
+receives the collection name and returns the prefix.
+
+```csharp
+TransformTypeCollectionNameToDocumentIdPrefix =
+    collectionName => // return the ID prefix, for example [prefix]/12
+```
+<br/>
+
+By default, a collection name that contains a single uppercase character is converted to lowercase,
+so `Users` becomes the prefix `users`.
+A collection name that contains more than one uppercase character is left unchanged,
+so `LineItems` remains `LineItems`.
+
+The collection name itself comes from the
+[FindCollectionName](../../../client-api/configuration/conventions.mdx#findcollectionname) convention.
+See [what is a collection](../../../client-api/faq/what-is-a-collection.mdx).
+
+### FindIdentityProperty
+
+The client must know where the entity keeps its ID in order to convert the entity to a JSON document.
+[FindIdentityProperty](../../../client-api/configuration/conventions.mdx#findidentityproperty)
+defines that lookup. By default, a property or field named `Id` is the identifier:
+
+```csharp
+FindIdentityProperty = memberInfo => memberInfo.Name == "Id"
+```
+<br/>
+
+The client iterates over the entity's members and takes the first one that matches the predicate,
+so you can point the convention at a differently named member:
+
+```csharp
+FindIdentityProperty = memberInfo => memberInfo.Name == "Identifier"
+```
+
+### FindIdentityPropertyNameFromCollectionName
+
+Results returned by the server sometimes have no identifier - a projection query, for example -
+but they do carry `@collection` in their metadata.
+[FindIdentityPropertyNameFromCollectionName](../../../client-api/configuration/conventions.mdx#findidentitypropertynamefromcollectionname)
+provides the identity property name for a given collection name so the result can be converted to a .NET object.
+
+```csharp
+FindIdentityPropertyNameFromCollectionName = collectionName => "Id"
+```
+
+### IdentityPartsSeparator
+
+By default, a generated document ID has the format `[collectionPrefix]/[identityValue]-[nodeTag]`,
+where a slash (`/`) separates the parts.
+[IdentityPartsSeparator](../../../client-api/configuration/conventions.mdx#identitypartsseparator)
+changes that character for IDs this document store generates.
+
+```csharp
+IdentityPartsSeparator = '/'
+```
+<br/>
+
+The separator can also be set for a database or for the whole server, which affects the IDs the server generates.
+See [Customizing the document ID separator](../customizing-the-document-id-separator.mdx)
+for what each setting affects.
+
+### AsyncDocumentIdGenerator
+
+[AsyncDocumentIdGenerator](../../../client-api/configuration/conventions.mdx#asyncdocumentidgenerator)
+replaces the client-side generator entirely.
+Set it to use your own ID generation logic whenever a session stores an entity whose ID is unset.
+See [Overriding HiLo ID generation](../hilo-ids.mdx#overriding-hilo-id-generation).
+
+</Panel>
+
+<Panel heading="Register a convention for a specific type">
+
+The conventions above change ID generation for every entity.
+To change it for one entity type, register a convention for that type with your own ID generation logic.
+
+```csharp
+DocumentConventions RegisterAsyncIdConvention<TEntity>(Func<string, TEntity, Task<string>> func);
+```
+<br/>
+
+| Parameter | Type                                  | Description                                                                                                  |
+| --------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **func**  | `Func<string, TEntity, Task<string>>` | The ID generation function. It receives the database name and the entity, and returns the ID asynchronously. |
+
+| Return value            | Type                  | Description                                 |
+| ----------------------- | --------------------- | ------------------------------------------- |
+| **DocumentConventions** | `DocumentConventions` | The current `DocumentConventions` instance. |
+
+<Admonition type="note" title="">
+This method applies to both synchronous and asynchronous operations.
+</Admonition>
+
+<Admonition type="info" title="Database name parameter" id="database-name-parameter" href="#database-name-parameter">
+The database name is passed to the registered convention so that the ID can be generated per database.
+</Admonition>
+
+#### Example
+
+To give `Employee` documents semantic IDs such as `employees/[lastName]/[firstName]`
+instead of `employees/[identity]`, register a convention that combines the `employees` prefix
+with the entity's `LastName` and `FirstName`.
+This example does not address the uniqueness of the resulting IDs.
+
+```csharp
+store.Conventions.RegisterAsyncIdConvention<Employee>(
+    (dbname, employee) =>
+        Task.FromResult(string.Format("employees/{0}/{1}", employee.LastName, employee.FirstName)));
+```
+<br/>
+
+Storing a new entity then produces the ID `employees/Bond/James`:
+
+```csharp
+using (var session = store.OpenSession())
+{
+    session.Store(new Employee
+    {
+        FirstName = "James",
+        LastName = "Bond"
+    });
+
+    session.SaveChanges();
+}
+```
+
+</Panel>
+
+<Panel heading="Inheritance">
+
+Registered conventions are inheritance-aware.
+A convention registered for a type applies to every type that can be assigned from it,
+following the inheritance hierarchy.
+
+#### Example: an inherited type
+
+`EmployeeManager` derives from `Employee`.
+With only the convention from the previous example registered, both types use it:
+
+```csharp
+using (var session = store.OpenSession())
+{
+    session.Store(new Employee // employees/Smith/Adam
+    {
+        FirstName = "Adam",
+        LastName = "Smith"
+    });
+
+    session.Store(new EmployeeManager // employees/Jones/David
+    {
+        FirstName = "David",
+        LastName = "Jones"
+    });
+
+    session.SaveChanges();
+}
+```
+
+#### Example: a convention per type
+
+Registering a convention for `Employee` and another for `EmployeeManager`
+makes each type use the convention registered for it:
+
+```csharp
+store.Conventions.RegisterAsyncIdConvention<Employee>(
+    (dbname, employee) =>
+        Task.FromResult(string.Format("employees/{0}/{1}", employee.LastName, employee.FirstName)));
+
+store.Conventions.RegisterAsyncIdConvention<EmployeeManager>(
+    (dbname, employee) =>
+        Task.FromResult(string.Format("managers/{0}/{1}", employee.LastName, employee.FirstName)));
+
+using (var session = store.OpenSession())
+{
+    session.Store(new Employee // employees/Smith/Adam
+    {
+        FirstName = "Adam",
+        LastName = "Smith"
+    });
+
+    session.Store(new EmployeeManager // managers/Jones/David
+    {
+        FirstName = "David",
+        LastName = "Jones"
+    });
+
+    session.SaveChanges();
+}
+```
+
+</Panel>

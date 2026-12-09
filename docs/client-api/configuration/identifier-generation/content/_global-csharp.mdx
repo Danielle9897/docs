@@ -26,39 +26,6 @@ The second one is dedicated for dynamic objects:
 </CodeBlock>
 </TabItem>
 
-<Admonition type="info" title="What is a Dynamic Object?" id="what-is-a-dynamic-object" href="#what-is-a-dynamic-object">
-
-The `FindCollectionNameForDynamic` only works on objects that inherit from [IDynamicMetaObjectProvider](https://docs.microsoft.com/en-us/dotnet/api/system.dynamic.idynamicmetaobjectprovider) interface. In .NET there are two built-in types that implement that interface, the [ExpandoObject](https://docs.microsoft.com/en-us/dotnet/api/system.dynamic.expandoobject) and [DynamicObject](https://docs.microsoft.com/en-us/dotnet/api/system.dynamic.dynamicobject).
-
-For example, if we want to determine a collection using a `Collection` property from a dynamic object, we need to set `FindCollectionNameForDynamic` as follows:
-
-<TabItem value="find_dynamic_collection_name_sample_1" label="find_dynamic_collection_name_sample_1">
-<CodeBlock language="csharp">
-{`FindCollectionNameForDynamic = o => o.Collection
-`}
-</CodeBlock>
-</TabItem>
-
-After that we can store our dynamic object as follows:
-
-<TabItem value="find_dynamic_collection_name_sample_2" label="find_dynamic_collection_name_sample_2">
-<CodeBlock language="csharp">
-{`dynamic car = new ExpandoObject();
-car.Name = "Ford";
-car.Collection = "Cars";
-
-session.Store(car);
-
-dynamic animal = new ExpandoObject();
-animal.Name = "Rhino";
-animal.Collection = "Animals";
-
-session.Store(animal);
-`}
-</CodeBlock>
-</TabItem>
-
-</Admonition>
 
 ## TransformTypeCollectionNameToDocumentIdPrefix
 

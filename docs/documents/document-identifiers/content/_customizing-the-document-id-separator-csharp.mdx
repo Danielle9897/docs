@@ -1,0 +1,317 @@
+import Admonition from '@theme/Admonition';
+import Panel from '@site/src/components/Panel';
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+<Admonition type="note" title="">
+
+* The default separator for [HiLo IDs](../../../documents/document-identifiers/hilo-ids.mdx), 
+  [Identity IDs](../../../documents/document-identifiers/identity-ids/overview.mdx), and [Server-side IDs](../../../documents/document-identifiers/server-side-ids.mdx) is a slash (`/`).   
+  You can customize the separator with any single non-whitespace character except the pipe (`|`), which RavenDB reserves for requesting identity IDs.
+
+* Prefer punctuation such as `#`. Avoid `$` as the separator in sharded databases because it marks the part of a document ID RavenDB uses to [choose the shard](../../../sharding/administration/anchoring-documents.mdx#overview).   
+  Choose a separator that won't occur at the end of an existing or generated document ID.  
+  For example, a HiLo ID with node tag `A` ends in `A`, so don't use `A` as the separator.
+    
+* Existing documents keep their IDs when you change the separator.  
+  See [After changing the separator](#after-changing-the-separator) for what to check in your data and code.
+
+* For rules that apply to all document IDs, including length limits and case sensitivity, see the [Document ID overview](../../../documents/document-identifiers/overview.mdx).
+
+* In this article:
+   * [Set the separator with an operation](#set-the-separator-with-an-operation)
+   * [Set the separator in Studio](#set-the-separator-in-studio)
+   * [Set the separator in client conventions](#set-the-separator-in-client-conventions)
+   * [Choose where to set the separator](#choose-where-to-set-the-separator)
+   * [Which separator is used?](#which-separator-is-used)
+   * [After changing the separator](#after-changing-the-separator)
+
+</Admonition>
+
+<Panel heading="Set the separator with an operation">
+
+<Admonition type="note" title="">    
+**Scope**:  
+A per-database setting applies to new HiLo, identity, and server-side IDs in that database.  
+A server-wide setting can affect the same ID types, depending on configuration inheritance and sharding.
+</Admonition>
+    
+Each operation replaces the entire client configuration at its scope.  
+Both examples use the configuration returned by the get operation or create one if none is returned. They set the separator and enable the configuration before saving it.
+
+<Tabs groupId='languageSyntax'>
+<TabItem value="per-database" label="Per database">
+
+Use [PutClientConfigurationOperation](../../../client-api/operations/maintenance/configuration/put-client-configuration.mdx) to set the separator for one database.
+
+```csharp
+using Raven.Client.Documents;
+using Raven.Client.Documents.Operations.Configuration;
+
+using var store = new DocumentStore
+{
+    Urls = new[] { "http://localhost:8080" },
+    Database = "SampleDB"
+}.Initialize();
+
+// Get the current configuration
+var configuration = store.Maintenance.Send(new GetClientConfigurationOperation()).Configuration
+    ?? new ClientConfiguration();
+
+// Set the separator and enable the configuration
+configuration.IdentityPartsSeparator = '#';
+configuration.Disabled = false;
+
+store.Maintenance.Send(new PutClientConfigurationOperation(configuration));
+```
+<br/>
+    
+* If the database configuration is missing or disabled and a server-wide configuration exists, 
+  [GetClientConfigurationOperation](../../../client-api/operations/maintenance/configuration/get-client-configuration.mdx) returns the server-wide configuration.  
+  The example saves a copy with the new separator as the enabled database configuration, replacing any stored database client configuration.
+  Later server-wide changes do not update the copied settings.
+    
+* If the get operation returns a disabled configuration,  
+  the example activates its settings by setting `Disabled` to `false`.
+
+</TabItem>
+<TabItem value="server-wide" label="Server-wide">
+
+Use [PutServerWideClientConfigurationOperation](../../../client-api/operations/server-wide/configuration/put-serverwide-client-configuration.mdx) to set the separator for the whole cluster.
+
+```csharp
+using Raven.Client.Documents;
+using Raven.Client.Documents.Operations.Configuration;
+using Raven.Client.ServerWide.Operations.Configuration;
+
+using var store = new DocumentStore
+{
+    Urls = new[] { "http://localhost:8080" }
+}.Initialize();
+
+// Get the current server-wide configuration
+var configuration = store.Maintenance.Server.Send(new GetServerWideClientConfigurationOperation())
+    ?? new ClientConfiguration();
+
+// Set the separator and enable the configuration
+configuration.IdentityPartsSeparator = '#';
+configuration.Disabled = false;
+
+store.Maintenance.Server.Send(new PutServerWideClientConfigurationOperation(configuration));
+```
+<br/>
+    
+* A database whose own enabled configuration has a separator keeps using that separator.
+* For a sharded database, set the separator per database instead. See [Which separator is used?](#which-separator-is-used).
+* If [GetServerWideClientConfigurationOperation](../../../client-api/operations/server-wide/configuration/get-serverwide-client-configuration.mdx) returns a disabled configuration,  
+  the example activates its settings by setting `Disabled` to `false`.
+
+</TabItem>
+</Tabs>
+
+With `#` in effect, newly generated IDs in a non-sharded database can look like these:
+
+| ID type                                                                          | Input              | Example result                |
+| -------------------------------------------------------------------------------- | ------------------ | ----------------------------- |
+| [HiLo ID](../../../documents/document-identifiers/hilo-ids.mdx)                  | Leave the ID unset | `users#1-A`                   |
+| [Identity ID](../../../documents/document-identifiers/identity-ids/overview.mdx) | `users\|`          | `users#1`                     |
+| [Server-side ID](../../../documents/document-identifiers/server-side-ids.mdx)    | `users#`           | `users#0000000000000000001-A` |
+
+</Panel>
+
+<Panel heading="Set the separator in Studio">
+
+<Admonition type="note" title="">      
+**Scope**:   
+A per-database setting applies to new HiLo, identity, and server-side IDs in that database.   
+A server-wide setting can affect the same ID types, depending on configuration inheritance and sharding.
+</Admonition>
+    
+Use **Identity parts separator** in [server-wide client configuration](../../../studio/server/client-configuration.mdx).
+To set it for one database, open [per-database client configuration](../../../studio/database/settings/client-configuration-per-database.mdx). 
+If a server-wide configuration exists, select **Use database config** first. Then set **Identity parts separator**.
+
+Click **Save** to apply the change.
+
+</Panel>
+
+<Panel heading="Set the separator in client conventions">
+
+<Admonition type="note" title="">     
+**Scope**:  
+HiLo IDs generated through one C# `DocumentStore` instance.  
+Sessions opened from that instance inherit its conventions.
+</Admonition>
+    
+Set the [IdentityPartsSeparator convention](../../../documents/document-identifiers/id-generation-conventions.mdx#identitypartsseparator) before calling `Initialize()`.
+
+The client configuration in effect overrides the document store convention when it specifies a separator.  
+To keep generated IDs consistent, set the same separator in the database configuration.
+
+```csharp
+using Raven.Client.Documents;
+
+using var store = new DocumentStore
+{
+    Urls = new[] { "http://localhost:8080" },
+    Database = "SampleDB",
+    Conventions =
+    {
+        IdentityPartsSeparator = '#'
+    }
+}.Initialize();
+```
+
+</Panel>
+
+<Panel heading="Choose where to set the separator">
+
+**Configuration scopes**:
+
+| Scope                                    | How to configure it                                           | ID types affected |
+| ---------------------------------------- | ------------------------------------------------------------- | ----------------- |
+| Server-wide                              | Via Studio or<br/>`PutServerWideClientConfigurationOperation` | HiLo IDs for clients that inherit server-wide settings. Identity and server-side IDs in non-sharded databases. See [Which separator is used?](#which-separator-is-used) for server-side IDs in sharded databases. |
+| Per database                             | Via Studio or<br/>`PutClientConfigurationOperation`           | HiLo, identity, and server-side IDs in that database |
+| Per C# client instance (`DocumentStore`) | Via the `IdentityPartsSeparator` convention                   | HiLo IDs generated through that instance |
+
+---
+    
+**Using one separator for all ID types**:  
+Set the separator per database to use the same character for HiLo, identity, and server-side IDs.
+  * [Set the separator in Studio](#set-the-separator-in-studio)
+  * [Set the separator with a C# operation](#set-the-separator-with-an-operation)
+
+</Panel>
+
+<Panel heading="Which separator is used?">
+
+The separator in use depends on the ID type and on the state of the database client configuration.  
+That configuration is **disabled** if `Disabled` is `true` (**Use server config** in Studio), and **missing** if none has been saved for the database.
+
+- **HiLo IDs**  
+  - If the database configuration is enabled and has a separator, the client uses that separator.
+  - If the database configuration is enabled and has no separator, the client uses the document store convention.
+  - If the database configuration is missing or disabled, the client uses the separator from the enabled server-wide configuration if one is set, or the document store convention.
+    
+- **Identity and server-side IDs in a non-sharded database**  
+  - If the database configuration is enabled and has a separator, RavenDB uses that separator.
+  - If the database configuration is missing, disabled, or has no separator,  
+    RavenDB uses the separator from the enabled server-wide configuration if one is set, or `/`.
+    
+- **Identity and server-side IDs in a sharded database**  
+  - Set and enable the separator in the database client configuration,  
+    so that the orchestrator and the shards use the same one.  
+  - If no database separator is set, the orchestrator uses `/`.  
+    The shards use the separator from the enabled server-wide configuration if one is set, or `/`.  
+  - If the orchestrator and shards use different separators,  
+    requesting a server-side ID can fail with `ShardMismatchException`.
+
+---
+    
+<Admonition type="note" title="">
+
+**Match the client and database separators**
+
+Set the `DocumentStore` convention to the separator the database uses.  
+Suppose the client uses `/` and the database uses `#`.
+
+* **The first HiLo ID can use `/`**:  
+  This can happen if the client requests a HiLo range before applying the database settings.
+    
+* **Both separators can appear in one database**:  
+  In a non-sharded database, an enabled database configuration with no separator can give you the HiLo ID `users/1-A` from the convention
+  and the identity ID `users#1` from the server-wide separator.
+    
+* **A second `Store` call can fail**:  
+  The database treats `users#` as a prefix. The client treats it as an exact ID.
+  If you pass `users#` to `Store` for two new entities in the same session, the second call throws `NonUniqueObjectException`.
+
+</Admonition>
+
+</Panel>
+
+{/* TEMPORARY - table version of the panel above, kept for comparison. Keep one version and delete the other before publishing. */}
+
+<Panel heading="Which separator is used? (table version)">
+
+The separator in use depends on the ID type and on the state of the database and server-wide client configurations.  
+A configuration is **disabled** if `Disabled` is `true` (for a database, **Use server config** in Studio), and **missing** if none has been saved.
+
+**HiLo IDs in any database, and identity and server-side IDs in a non-sharded database**:
+
+| Database configuration       | Server-wide configuration                 | HiLo IDs use              | Identity and server-side IDs use |
+| ---------------------------- | ----------------------------------------- | ------------------------- | -------------------------------- |
+| Enabled, with a separator    | Any                                       | Database separator        | Database separator               |
+| Enabled, without a separator | Enabled, with a separator                 | Document store convention | Server-wide separator            |
+| Enabled, without a separator | Missing, disabled, or without a separator | Document store convention | `/`                              |
+| Missing or disabled          | Enabled, with a separator                 | Server-wide separator     | Server-wide separator            |
+| Missing or disabled          | Missing, disabled, or without a separator | Document store convention | `/`                              |
+
+The document store convention is `/` by default.
+
+**Identity and server-side IDs in a sharded database**:
+
+- Set and enable the separator in the database client configuration,  
+  so that the orchestrator and the shards use the same one.  
+- If no database separator is set, the orchestrator uses `/`.  
+  The shards use the separator from the enabled server-wide configuration if one is set, or `/`.  
+- If the orchestrator and shards use different separators,  
+  requesting a server-side ID can fail with `ShardMismatchException`.
+
+---
+
+<Admonition type="note" title="">
+
+**Match the client and database separators**
+
+Set the `DocumentStore` convention to the separator the database uses.  
+Suppose the client uses `/` and the database uses `#`.
+
+* **The first HiLo ID can use `/`**:  
+  This can happen if the client requests a HiLo range before applying the database settings.
+    
+* **Both separators can appear in one database**:  
+  In a non-sharded database, an enabled database configuration with no separator can give you the HiLo ID `users/1-A` from the convention
+  and the identity ID `users#1` from the server-wide separator.
+    
+* **A second `Store` call can fail**:  
+  The database treats `users#` as a prefix. The client treats it as an exact ID.
+  If you pass `users#` to `Store` for two new entities in the same session, the second call throws `NonUniqueObjectException`.
+
+</Admonition>
+
+</Panel>
+
+<Panel heading="After changing the separator">
+
+**Existing and new IDs**:
+  * Existing IDs don't change. You can keep loading those documents by the same IDs.
+  * New HiLo and identity IDs continue the same numbering. For example, `users/5` can be followed by `users#6`.
+
+---
+    
+**What to check in your application**:
+  * **Server-side ID prefixes**  
+    Pass `users#` instead of `users/`. If you still pass `users/`, RavenDB saves `users/` as the literal ID.  
+    See [Use a custom separator](../../../documents/document-identifiers/server-side-ids.mdx#use-a-custom-separator).
+  * **Searches by ID prefix**  
+    Searching for `users/`, for example with [LoadStartingWith](../../../client-api/session/loading-entities.mdx#loadstartingwith), doesn't return documents such as `users#6`.  
+    Search for both prefixes.
+  * **Code that builds or splits IDs**  
+    Update any code that assumes the separator is `/`.
+  * **Sharding by prefix**  
+    The prefixes you define must end with `/` or `-`, so a `users/` prefix doesn't match `users#1-A`.  
+    See [Sharding by prefix](../../../sharding/administration/sharding-by-prefix.mdx).
+
+---
+    
+**Existing IDs that end with the new separator**:  
+RavenDB treats an ID that ends with the separator as a server-side ID prefix.  
+For example, if you switch to `#` and already have a document with the ID `languages/c#`:  
+  * Saving changes to it creates a new document with a generated ID, and the original document keeps its old content.
+    With optimistic concurrency enabled, the save fails with a `ConcurrencyException` instead.
+  * Patching it fails.
+
+To avoid this, choose a separator that no existing ID ends with.
+
+</Panel>
