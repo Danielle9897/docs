@@ -1,0 +1,388 @@
+import Admonition from '@theme/Admonition';
+import Panel from '@site/src/components/Panel';
+import ContentFrame from '@site/src/components/ContentFrame';
+
+<Admonition type="note" title="">
+
+* A **HiLo ID** is a document ID that the RavenDB client generates by default.  
+
+* The client requests a range of numbers from the server and uses the next number in that range to assign an ID locally before the document is saved.
+  The client requests a new range when the current one runs out.
+    
+* Example ID: `users/1-A`    
+
+* In this article:
+   * [ID type overview](#id-type-overview)
+   * [How the client generates HiLo IDs](#how-the-client-generates-hilo-ids)
+   * [How the server allocates HiLo ranges](#how-the-server-allocates-hilo-ranges)
+   * [Returning HiLo ranges](#returning-hilo-ranges)
+   * [Manual HiLo ID generation](#manual-hilo-id-generation)
+      * [Get next ID - number only](#get-next-id---number-only)
+      * [Get next ID - full document ID](#get-next-id---full-document-id)
+   * [Overriding HiLo ID generation](#overriding-hilo-id-generation)
+
+</Admonition>
+
+<Panel heading="ID type overview">
+
+* **Assigned by**  
+  The RavenDB client, using a range reserved by the server.
+
+* **Description**
+  * A HiLo ID is available before you call `SaveChanges`.
+  * In a HiLo ID such as `users/1-A`, `users` is the ID prefix, `1` is a number from the reserved range,  
+    and `A` is the tag of the node that reserved the range.
+  * You can use HiLo IDs in [cluster-wide transactions](../../../client-api/session/cluster-transaction/overview.mdx).
+
+* **When to use**  
+  Use HiLo when you want RavenDB to generate the ID for you.  
+  For example, you can use a new customer's ID on an order in the same session before calling `SaveChanges`.
+
+* **How to get a HiLo ID**
+  * When you call `session.Store` without an ID argument, the C# client looks for an ID in the entity’s ID property or field.
+    If the entity has a collection name and its ID is unset, the client assigns a HiLo ID by default.
+  * The default [FindIdentityProperty](../../../documents/document-identifiers/id-generation-conventions.mdx#findidentityproperty) convention looks for a property or field named exactly `Id`.  
+    You can omit this member or define it as a `string` and leave it `null`.  
+    The client throws `NotSupportedException` if it tries to write the ID to a member of another type.
+  * The collection name determines the ID prefix.
+    For a `User`, the default [FindCollectionName](../../../client-api/configuration/conventions.mdx#findcollectionname) convention returns `Users`,
+    and [TransformTypeCollectionNameToDocumentIdPrefix](../../../documents/document-identifiers/id-generation-conventions.mdx#transformtypecollectionnametodocumentidprefix) maps `Users` to `users`.
+  * With the default [ID generation convention](../../../documents/document-identifiers/id-generation-conventions.mdx#asyncdocumentidgenerator),
+    if the entity has no collection name and its ID is unset, the server assigns a [GUID](../../../documents/document-identifiers/guids.mdx) when you save it in a single-node transaction.
+    Anonymous types have no collection name by default. Returning an empty string from `FindCollectionName` also prevents HiLo generation.  
+    Returning `null` makes the client fall back to its default collection-name lookup.
+
+* **Example**  
+  Leave the new user's `Id` unset and call `Store` without an ID argument.
+  Then use `session.Advanced.GetDocumentId(user)` to read the assigned ID, such as `users/1-A`, before calling `SaveChanges`.
+
+    ```csharp
+    using (var session = store.OpenSession())
+    {
+        // Leave the Id unset - the client assigns a HiLo ID during Store
+        var user = new User { Name = "John" };
+        session.Store(user);
+
+        // The ID is available before SaveChanges
+        var id = session.Advanced.GetDocumentId(user); // e.g. "users/1-A"
+
+        session.SaveChanges();
+    }
+    ```
+
+---
+
+<Admonition type="note" title="">
+
+* See [Get the assigned ID](../../../documents/document-identifiers/overview.mdx#get-the-assigned-id) to learn when you can read the final ID for each ID type.
+* Use [ID generation conventions](../../../documents/document-identifiers/id-generation-conventions.mdx) to choose which entity member holds the ID  
+  or change how the client derives the ID prefix from the collection name.
+* To change the character between the prefix and the number, see [Customizing the document ID separator](../../../documents/document-identifiers/customizing-the-document-id-separator.mdx).
+
+</Admonition>
+
+</Panel>
+
+<Panel heading="How the client generates HiLo IDs">
+
+**Requesting and reusing ranges**:  
+Each `DocumentStore` instance in the client keeps its HiLo ranges in memory.
+It keeps a separate range for each database and ID prefix.
+For example, `users` and `orders` use separate ranges even in the same database.  
+Sessions opened from the same `DocumentStore` instance share its ranges.
+
+The client requests ranges on demand. When you call `Store` and the client needs to assign a HiLo ID, it uses the next available number from the range for that database and prefix.
+If there is no range for that database and prefix, or the current range is exhausted, the client requests a range from the server before assigning the ID.
+
+**Example with two clients**:  
+For example, two client applications connect to the same database on node `A`.  
+Each uses its own `DocumentStore`, and the database has no existing HiLo allocations for `users`.
+
+Client 1 calls `Store` for a new `User` with its ID unset. Node `A` reserves `1–32`, and Client 1 assigns `users/1-A`.  
+While that range is still reserved, Client 2 calls `Store` for a new `User` with its ID unset.  
+Node `A` reserves `33–64`, and Client 2 assigns `users/33-A`.
+
+![HiLo range requests and first IDs for two clients on node A](../assets/hilo-request-flow.png)
+
+**The HiLo ID has four parts**:  
+`users` - the ID prefix, derived from the collection name  
+`/` - the default [document ID separator](../../../documents/document-identifiers/customizing-the-document-id-separator.mdx)  
+`33` - the next number from the reserved range  
+`-A` - a hyphen followed by the tag of the node that reserved the range
+
+The client always adds a hyphen before the node tag.  
+Setting the document ID separator to `#` produces `users#33-A`.
+
+**Why the node tag matters**:  
+Different nodes can reserve the same number for the same ID prefix, so the node tag keeps the full IDs distinct.
+If the ranges that nodes `B` and `C` reserve for `users` both include `54`, the clients can assign `users/54-B` and `users/54-C`.
+
+</Panel>
+
+<Panel heading="How the server allocates HiLo ranges">
+
+The server uses a system document called a **HiLo document** to help determine where the next range starts.  
+Each ID prefix has its own HiLo document in the `@hilo` collection, with an ID in the form `Raven/Hilo/<prefix>`.  
+For example, the `Users` collection uses the `users` prefix by default, so its HiLo document ID is `Raven/Hilo/users`.
+
+The `Max` property in the HiLo document tracks how far the server has allocated numbers for that prefix.  
+In the two-client example, after node `A` reserves `1–32` for Client 1, `Max` is `32`.
+
+```json
+{
+    "Max": 32,
+    "@metadata": {
+        "@collection": "@hilo"
+    }
+}
+```
+
+<ContentFrame>
+
+1. The first time a `DocumentStore` in the client requests a range for a given database and ID prefix, the server reserves 32 numbers.
+   When the same `DocumentStore` requests another range for that database and prefix,  
+   the server adjusts the size based on how much time has passed since it allocated the store's previous range:
+
+   - Under 30 seconds, the server doubles the size.
+   - From 30 through 60 seconds, it keeps the previous size.
+   - Over 60 seconds, it halves the size.
+
+   A range holds between 32 and 1,048,576 numbers.
+
+2. The client reports the upper end of its previous range, or `0` if it has no previous range.  
+   * If the HiLo document exists -  
+     the server starts the new range one number above the greater of the stored `Max` and the reported value.  
+   * If the HiLo document does not exist -  
+     the server starts one number above the reported value.
+    
+   The reported value keeps the new range above the client's previous range, even if the client fails over to a node with a lower `Max`.
+   In the two-client example, Client 2 has no previous range and reports `0`, so node `A` uses the stored `Max` of `32` and reserves `33–64`.
+
+3. * The **server** creates or updates the HiLo document, setting `Max` to the last number in the new range. It then returns the range to the client.
+   * The **client** keeps the range in its `DocumentStore` and uses the next available number each time it generates a HiLo ID for that prefix.
+
+4. When the `DocumentStore` is disposed, the client attempts to return unused HiLo numbers.  
+   The server can then lower `Max`. Learn more in [Returning HiLo ranges](#returning-hilo-ranges).
+
+</ContentFrame>
+
+---
+
+**HiLo document in Studio**
+
+![Raven/Hilo/users in Studio showing Max set to 64 in the @hilo collection](../assets/hilo-documents.png)
+
+1. **The @hilo collection**  
+   In Studio, open **Documents**. In the **Collections** list, expand `@system` and select `@hilo`.
+2. **The HiLo document**  
+   Open `Raven/Hilo/users` to inspect the HiLo document.
+3. **The Max property**  
+   The `Max` property shows the current upper bound recorded for that prefix.  
+   The screenshot shows `Max` set to `64`, the upper end of the range `33–64` that node `A` reserved for Client 2.
+
+</Panel>
+
+<Panel heading="Returning HiLo ranges">
+
+When a `DocumentStore` is disposed, the client attempts to return the unused numbers at the end of each cached HiLo range.
+The return request identifies the ID prefix and includes the last number the client used and the upper end of its range.
+The store completes disposal even if the return request fails.
+    
+**How the server reclaims unused HiLo numbers**  
+If the stored `Max` still equals the end of the client's range and the last used number is at or below that end,
+the server sets `Max` to the last used number. The remaining numbers in the range can then be allocated again.
+Otherwise, the server skips the update. 
+If a later reservation has advanced `Max` past the end of the returned range,
+lowering `Max` could let the server allocate numbers from that later reservation again.    
+
+**Example**  
+Applications typically reuse a `DocumentStore` for their lifetime.
+This example disposes of the first store after saving one document so you can see how the server reclaims unused HiLo numbers.
+
+Use an existing `SampleDB` database on node `A` with the default `/` separator and no `Raven/Hilo/users` document.  
+Run both steps in the same console program, with that program as the only client requesting ranges for `users`.  
+It pauses between steps so you can check `Max` in Studio.
+
+**Step 1 - Return unused numbers**
+
+```csharp
+var urls = new[] { "http://localhost:8080" };
+const string database = "SampleDB";
+
+using (var store = new DocumentStore { Urls = urls, Database = database }.Initialize())
+using (var session = store.OpenSession())
+{
+    var user = new User { Name = "John" };
+    session.Store(user); // Reserves 1–32 and assigns "users/1-A".
+    session.SaveChanges();
+}
+// On disposal, the first store reports 1 as the last number used and 32 as the range end.
+// After a successful return, numbers 2–32 are available again.
+
+Console.WriteLine("Check Max in Studio, then press Enter.");
+Console.ReadLine();
+```
+<br/>
+
+Open `Raven/Hilo/users` in Studio, verify that `Max` is `1`, then press Enter to continue.
+
+**Step 2 - Reserve the next range**
+
+```csharp
+using (var store = new DocumentStore { Urls = urls, Database = database }.Initialize())
+using (var session = store.OpenSession())
+{
+    var user = new User { Name = "Dave" };
+    session.Store(user); // If the first return succeeded, reserves 2–33 and assigns "users/2-A".
+    session.SaveChanges();
+}
+// If the second return succeeds on disposal, Max drops from 33 to 2.
+```
+
+</Panel>
+
+<Panel heading="Manual HiLo ID generation">
+
+Use `store.HiLoIdGenerator` to get a HiLo value before you call `Store`.  
+Request the [next HiLo number](#get-next-id---number-only) to build a custom ID, or request a [full HiLo ID](#get-next-id---full-document-id) in the default format.
+Both methods take a number from the same range that the `DocumentStore` uses for automatic HiLo ID generation for that database and prefix.
+
+To reproduce the numbers and IDs shown, run both examples in order with the same initialized `DocumentStore` and its default HiLo generator.
+Set the store's default database to a single-node database on node `A` with the default `/` separator and no existing `Raven/Hilo/products` document.
+
+---
+
+### Get next ID - number only
+
+Use `GenerateNextIdForAsync` to build a custom document ID from a HiLo number.  
+When you await the method, it returns the next number from the selected HiLo range as a `long`.
+
+<Admonition type="warning" title="">
+
+##### Unique IDs across the cluster
+
+When you build an ID from a HiLo number, choose a format that keeps the full ID unique across the database.  
+The same number can be allocated for different ID prefixes or by different nodes.  
+To include the collection prefix and allocation node tag automatically, [request the full document ID](#get-next-id---full-document-id).  
+For an increasing sequence shared across database nodes, see [Identity IDs](../../../documents/document-identifiers/identity-ids/overview.mdx).
+
+</Admonition>
+
+#### Syntax
+
+```csharp
+Task<long> GenerateNextIdForAsync(string database, string collectionName);
+Task<long> GenerateNextIdForAsync(string database, Type type);
+Task<long> GenerateNextIdForAsync(string database, object entity);
+```
+<br/>
+
+| Parameter        | Type     | Description                                                                                                       |
+| ---------------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `database`       | `string` | The database for which to get the next HiLo number.<br/>Pass `null` to use the document store's default database. |
+| `collectionName` | `string` | The collection name used to resolve the ID prefix.                                                                |
+| `type`           | `Type`   | An entity type used to resolve the collection name.                                                               |
+| `entity`         | `object` | An entity instance used to resolve the collection name.                                                           |
+
+| Return value     | Type   | Description                                       |
+| ---------------- | ------ | ------------------------------------------------- |
+| Next HiLo number | `long` | The next number from the range for the ID prefix. Throws if the supplied or resolved collection name is `null` or empty. |
+
+#### Example
+
+The example calls each overload once, identifying the `Products` collection by name, by a `Product` instance, or by the `Product` type.
+Under the default conventions, all three calls resolve to the `products` ID prefix.  
+They use the same `DocumentStore` and database, so they take `1`, `2`, and `3` from the same HiLo range.
+
+In this single-node example, the application uses `MyCustomId/` only for IDs it builds from the `products` range.  
+It uses the last result, `3`, to build `MyCustomId/3`, then stores the `Product` with that ID.
+
+```csharp
+// These three calls take successive numbers from the same products HiLo range.
+
+var nextId = await store.HiLoIdGenerator.GenerateNextIdForAsync(null, "Products");
+// nextId = 1
+
+nextId = await store.HiLoIdGenerator.GenerateNextIdForAsync(null, new Product());
+// nextId = 2
+
+nextId = await store.HiLoIdGenerator.GenerateNextIdForAsync(null, typeof(Product));
+// nextId = 3
+
+using (var session = store.OpenSession())
+{
+    var product = new Product { Id = $"MyCustomId/{nextId}" };
+    session.Store(product);
+    session.SaveChanges();
+    // The document ID will be: "MyCustomId/3"
+}
+```
+
+---
+
+### Get next ID - full document ID
+
+Use `GenerateDocumentIdAsync` to generate a full HiLo ID before you call `Store`.  
+Await the method to get the ID as a `string`, such as `products/4-A`.
+
+#### Syntax
+
+Prefer the overload that takes a collection name or an entity type for new code.  
+The entity overload uses the instance only to resolve its collection name.
+
+```csharp
+Task<string> GenerateDocumentIdAsync(string database, string collectionName);
+Task<string> GenerateDocumentIdAsync(string database, Type type);
+Task<string> GenerateDocumentIdAsync(string database, object entity);
+```
+<br/>
+
+| Parameter        | Type     | Description                                                                                                       |
+| ---------------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `database`       | `string` | The database for which to generate the document ID.<br/>Pass `null` to use the document store's default database. |
+| `collectionName` | `string` | The collection name used to resolve the ID prefix.                                                                |
+| `type`           | `Type`   | An entity type used to resolve the collection name.                                                               |
+| `entity`         | `object` | An entity instance used to resolve the collection name.                                                           |
+
+| Return value     | Type     | Description                                                                            |
+| ---------------- | -------- | -------------------------------------------------------------------------------------- |
+| Full document ID | `string` | The prefix, separator, number, hyphen, and tag of the node that reserved the range, such as `products/4-A`. Returns `null` if the supplied or resolved collection name is `null` or empty. |
+
+#### Example
+
+Continue with the same `DocumentStore` after the number-only example, which uses `1` through `3` from the `products` HiLo range.
+The two calls below take the next numbers, `4` and `5`, to generate `products/4-A` and `products/5-A`.  
+The code then stores a `Product` with the second ID.
+
+```csharp
+// These two calls take successive numbers from the same products HiLo range.
+
+var id = await store.HiLoIdGenerator.GenerateDocumentIdAsync(null, "Products");
+// id = "products/4-A"
+
+id = await store.HiLoIdGenerator.GenerateDocumentIdAsync(null, typeof(Product));
+// id = "products/5-A"
+
+using (var session = store.OpenSession())
+{
+    var product = new Product { Id = id };
+    session.Store(product);
+    session.SaveChanges();
+    // The document ID will be: "products/5-A"
+}
+```
+
+</Panel>
+
+<Panel heading="Overriding HiLo ID generation">
+
+The default generator is available through `DocumentStore.HiLoIdGenerator`.
+
+To replace the default HiLo generator, set the [AsyncDocumentIdGenerator](../../../documents/document-identifiers/id-generation-conventions.mdx#asyncdocumentidgenerator) store convention before calling `store.Initialize()`.
+The delegate receives the database name and the entity and returns a `Task<string>` containing the generated ID.
+
+The client uses your delegate when `Store` needs to generate an ID,
+unless a [type-specific convention](../../../documents/document-identifiers/id-generation-conventions.mdx#register-a-convention-for-a-specific-type) is registered for that entity type.
+Accessing `store.HiLoIdGenerator` on a store configured this way throws `InvalidOperationException`.
+
+</Panel>

@@ -1,0 +1,43 @@
+import Admonition from '@theme/Admonition';
+import Panel from '@site/src/components/Panel';
+
+<Admonition type="note" title="">
+
+* RavenDB generates IDs for **artificial documents** when a Map-Reduce index writes its results to an output collection.
+  You do not choose these IDs, but each one is stable for a given reduce key,
+  which is what lets downstream indexes, ETL tasks, and subscriptions process the output.
+
+* In this article:
+   * [ID type overview](#id-type-overview)
+   * [Index versions and ID collisions](#index-versions-and-id-collisions)
+
+</Admonition>
+
+<Panel heading="ID type overview">
+
+- **Assigned by**  
+  The RavenDB server when a Map-Reduce index writes reduce results to an output collection in a [non-sharded database](../../../sharding/unsupported.mdx#unsupported-indexing-features).
+    
+- **Description**  
+  Set `OutputReduceToCollection` in the index definition to name the output collection. RavenDB assigns each output document an ID, typically in the format `collection/index-version/reduce-key-hash`. RavenDB sets the index version and computes the hash from the reduce key values.
+    
+- **When to use**  
+  Store reduce results as documents so you can index them again, for example in a follow-on Map-Reduce index, or process them in an ETL task or a subscription.
+    
+- **Example**  
+  `DailyProductSales/35/14369232530304891504`
+  - `DailyProductSales` is the output collection name.
+  - `35` is the number RavenDB assigned to this version of the index. Output documents from that version share this number.
+  - `14369232530304891504` is the hash of the reduce key values.
+
+See [Reduce results as artificial documents](../../../indexes/map-reduce-indexes.mdx#reduce-results-as-artificial-documents) for configuration, including how to define the ID pattern for reference documents.
+
+</Panel>
+
+<Panel heading="Index versions and ID collisions">
+
+During [side-by-side indexing](../../../studio/database/indexes/indexes-list-view.mdx#indexes-list-view---side-by-side-indexing), the version number distinguishes output from the original and replacement indexes. Changing the index priority alone preserves the version number.
+
+Legacy index definitions can use the shorter `collection/reduce-key-hash` format. If multiple outputs share a reduce-key hash, RavenDB appends a numeric suffix to distinguish them.
+
+</Panel>

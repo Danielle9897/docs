@@ -19,6 +19,7 @@ import Panel from '@site/src/components/Panel';
     * [ID types](../../../server/kb/document-identifier-generation.mdx#id-types)  
     * [ID structure](../../../server/kb/document-identifier-generation.mdx#id-structure)  
     * [ID limitations](../../../server/kb/document-identifier-generation.mdx#id-limitations)  
+    * [ID case sensitivity](../../../server/kb/document-identifier-generation.mdx#id-case-sensitivity)  
   * [Document IDs:](../../../server/kb/document-identifier-generation.mdx#document-ids)  
     * [Semantic ID](../../../server/kb/document-identifier-generation.mdx#semantic-id)  
     * [GUID](../../../server/kb/document-identifier-generation.mdx#guid)  
@@ -82,6 +83,35 @@ The following limitations apply to document IDs:
 * Document IDs cannot end with the following reserved characters:
   * `/` - reserved for [Server-side ID generation](../../../server/kb/document-identifier-generation.mdx#server-side-id) 
   * `|` - reserved for [Identity ID generation](../../../server/kb/document-identifier-generation.mdx#identity-id) 
+* Document IDs should not contain non-printable control characters, such as `\0`.
+
+</ContentFrame>
+<ContentFrame>
+    
+### ID Case Sensitivity
+
+Document IDs are **case-insensitive**.
+
+* `products/ravendb` and `Products/RavenDB` refer to the same document.  
+  Loading, deleting, or including a document resolves it regardless of the casing used.  
+
+* No two documents in a database can have IDs that differ only by letter case.  
+
+* A document ID is stored with the casing used by the **most recent write** to that document.  
+  Writing to an existing document while providing a differently-cased ID will overwrite the document
+  and change the casing that is displayed for its ID, for example in the Studio.  
+  A second document is Not created, and the document is Not renamed.  
+
+* Queries that filter by `id()` match regardless of the casing used,
+  whether the query is served from the collection or through an index.  
+
+<Admonition type="warning" title="">
+
+An unintended difference in casing will Not produce a separate document - it will silently
+overwrite the existing one. Take this into account when document IDs are composed from an
+external source, such as user input or data imported from another system.  
+
+</Admonition>
 
 </ContentFrame>
 </Panel>
@@ -315,10 +345,10 @@ using (var session = store.OpenSession())
     You can modify the latest identity number used for a given prefix (typically a collection name) in the following ways.  
     The server will base the next generated identity ID on the updated value you provide.  
     * **From the Client API**:  
-      Use the [NextIdentityForOperation](../../../client-api/operations/maintenance/identities/increment-next-identity.mdx) to increment the latest identity number.  
-      Use the [SeedIdentityForOperation](../../../client-api/operations/maintenance/identities/seed-identity.mdx) to explicitly set its starting value.  
+      Use the [NextIdentityForOperation](../../../documents/document-identifiers/identity-ids/manage-identities-from-the-client-api/increment-next-identity.mdx) to increment the latest identity number.  
+      Use the [SeedIdentityForOperation](../../../documents/document-identifiers/identity-ids/manage-identities-from-the-client-api/seed-identity.mdx) to explicitly set its starting value.  
     * **From the Studio**:  
-      Go to the [Identities view](../../../studio/database/documents/identities-view.mdx) to view or edit the latest identity number for any prefix.  
+      Go to the [Identities view](../../../documents/document-identifiers/identity-ids/manage-identities-from-studio.mdx) to view or edit the latest identity number for any prefix.  
 
 ---
 

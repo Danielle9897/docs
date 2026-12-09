@@ -1,0 +1,80 @@
+import Admonition from '@theme/Admonition';
+import Panel from '@site/src/components/Panel';
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+<Admonition type="note" title="">
+
+* A **GUID** (globally unique identifier) is a 36-character ID that the RavenDB server generates when you save a document with an empty ID.  
+  
+* Example ID: `bc151542-8fa7-45ac-bc04-509b343a8720`
+
+* In this article:
+   * [ID type overview](#id-type-overview)
+   * [Create a document with a GUID in Studio](#create-a-document-with-a-guid-in-studio)
+
+</Admonition>
+
+<Panel heading="ID type overview">
+
+- **Assigned by**  
+  The RavenDB server.
+    
+- **Description**  
+  * To request a GUID in a C# session using [Single-node transactions](../../../client-api/session/cluster-transaction/overview.mdx#cluster-wide-transaction-vs-single-node-transaction),
+    set the entity’s `Id` to `string.Empty` or pass `string.Empty` to `Store`.
+    The server assigns the GUID when you call `SaveChanges`.
+  * With the default client conventions, calling `Store(user)` with `user.Id` set to `null` gives the user
+    a [HiLo ID](../../../documents/document-identifiers/hilo-ids.mdx) based on its collection, `Users`.
+  * A [Cluster-wide transaction](../../../client-api/session/cluster-transaction/overview.mdx) does not accept an empty ID, so `SaveChanges` fails.  
+    To use a GUID there, generate it in your application and pass the complete ID string to `Store`.  
+    For example, call `session.Store(user, Guid.NewGuid().ToString())`.
+  * The [bulk insert](../../../client-api/bulk-insert/how-to-work-with-bulk-insert-operation.mdx) `Store` method throws `BulkInsertInvalidOperationException` if you pass an empty ID.
+    
+- **When to use**  
+  Use a server-generated GUID when your application needs a unique ID only after the document is saved.  
+  A GUID provides little context about the document it identifies, so you may need to look up the document
+  when investigating an issue using logs, diagnostic tools, or a support report.
+    
+- **Example**  
+  Set the entity’s string `Id` property to `string.Empty`, or pass `string.Empty` to `Store`.  
+  Read the generated ID with `GetDocumentId` after `SaveChanges`.
+
+    <Tabs groupId='languageSyntax'>
+    <TabItem value="Set the Id property" label="Set the Id property">
+    ```csharp
+    using (var session = store.OpenSession())
+    {
+        // Set the entity's Id to string.Empty
+        var user = new User { Name = "Jane", Id = string.Empty };
+        session.Store(user);
+    
+        session.SaveChanges();
+        var id = session.Advanced.GetDocumentId(user); // e.g. "bc151542-8fa7-45ac-bc04-509b343a8720"
+    }
+    ```
+    </TabItem>
+    <TabItem value="Pass the ID to Store" label="Pass the ID to Store">
+    ```csharp
+    using (var session = store.OpenSession())
+    {
+        var user = new User { Name = "Jane" };
+        // Specify string.Empty when calling Store()
+        session.Store(user, string.Empty);
+    
+        session.SaveChanges();
+        var id = session.Advanced.GetDocumentId(user); // e.g. "bc151542-8fa7-45ac-bc04-509b343a8720"
+    }
+    ```
+    </TabItem>
+    </Tabs>
+
+</Panel>
+
+<Panel heading="Create a document with a GUID in Studio">
+
+When [creating a document in Studio](../../../studio/database/documents/create-new-document.mdx#document-id-types---examples),
+leave the **ID** field empty (clear any prefix Studio pre-filled) and click **Save**.
+Studio displays the generated GUID after saving.
+
+</Panel>

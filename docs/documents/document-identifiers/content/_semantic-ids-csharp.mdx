@@ -1,0 +1,142 @@
+import Admonition from '@theme/Admonition';
+import Panel from '@site/src/components/Panel';
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+<Admonition type="note" title="">
+
+* A **semantic ID** is a document ID you choose to reflect what the document represents.  
+    
+* For example, if your application issues one invoice per company per month, it can combine the company code and billing month
+  to build the ID string `invoices/acme/2026-11` and use it to load Acme's invoice directly.
+
+* In this article:
+   * [ID type overview](#id-type-overview)
+   * [What happens when the ID already exists](#what-happens-when-the-id-already-exists)
+
+</Admonition>
+
+<Panel heading="ID type overview">
+
+* **Assigned by**  
+  You choose the complete ID.
+
+* **Description**  
+  Supply the complete ID when storing an entity through the Client API or when [creating a document in Studio](../../../studio/database/documents/create-new-document.mdx#document-id-types---examples).  
+  When creating a document, choose an ID that is unused in the database.  
+  See [ID limitations](../../../documents/document-identifiers/overview.mdx#id-limitations) for the rules on length, characters, and reserved endings.  
+
+* **When to use**  
+  Use a semantic ID when your application already knows one or more stable values that uniquely identify the document.
+  You can build the ID from those values and load the document directly.  
+  For example:  
+  - `support-tickets/TKT-88411` is built from the ticket number.
+  - `accounts/591-192/txs/2026-11-12` is built from the account number and a date.  
+    It identifies the document that holds the transactions for account `591-192` on November 12, 2026.
+
+* **Consider another ID type when**  
+  - The values can change, such as a user's email address or username.  
+    RavenDB can't rename a document. Moving it to a new ID means storing it under that ID, deleting the old document, and updating every document that references it.
+    Store the email address or username in a separate property and choose an ID that stays the same when that property changes.
+  - Your application has no stable values that uniquely identify the document. Let RavenDB generate the ID.  
+    Under the default C# conventions, leaving the ID unset gives you a [HiLo ID](../../../documents/document-identifiers/hilo-ids.mdx) before `SaveChanges`.
+  - You need a numeric sequence shared across database nodes for a given prefix. Use an [Identity ID](../../../documents/document-identifiers/identity-ids/overview.mdx).    
+
+* **Example**  
+  Either set the entity's `Id` property or pass the ID to `Store`.  
+  Both options save the invoice with the ID `invoices/acme/2026-11`.  
+
+    <Tabs groupId='languageSyntax'>
+    <TabItem value="Set the Id property" label="Set the Id property">
+    ```csharp
+    using (var session = store.OpenSession())
+    {
+        // Set the entity's Id to the semantic ID
+        var invoice = new Invoice
+        {
+            Id = "invoices/acme/2026-11",
+            CompanyCode = "acme",
+            BillingMonth = "2026-11"
+        };
+        session.Store(invoice);
+    
+        session.SaveChanges();
+    }
+    ```
+    </TabItem>
+    <TabItem value="Pass the ID to Store" label="Pass the ID to Store">
+    ```csharp
+    using (var session = store.OpenSession())
+    {
+        var invoice = new Invoice { CompanyCode = "acme", BillingMonth = "2026-11" };
+        var id = $"invoices/{invoice.CompanyCode}/{invoice.BillingMonth}";
+        // Specify the ID when calling Store()
+        session.Store(invoice, id);
+    
+        session.SaveChanges();
+    }
+    ```
+    </TabItem>
+    <TabItem value="Invoice class" label="Invoice class">
+    ```csharp
+    public class Invoice
+    {
+        public string Id { get; set; }
+        public string CompanyCode { get; set; }
+        public string BillingMonth { get; set; }
+    }
+    ```
+    </TabItem>
+    </Tabs>
+
+</Panel>
+
+<Panel heading="What happens when the ID already exists">
+
+**Default behavior**  
+    
+* By default, optimistic concurrency is disabled in single-node sessions.
+    
+  * If you store an entity whose ID already belongs to a document in the same collection, `SaveChanges()` replaces that document's contents,
+    while preserving its attachments, counters, and time series.  
+    Fields omitted from the new document are removed.  
+    
+  * If the existing document is in a different collection, the save fails with a `DocumentCollectionMismatchException`.
+
+* Document IDs are [case-insensitive](../../../documents/document-identifiers/overview.mdx#id-case-sensitivity),
+  so `invoices/acme/2026-11` and `Invoices/Acme/2026-11` refer to the **same** document.
+
+---
+    
+**Create only if the ID is unused**  
+    
+* In a single-node session, call `Store` with `changeVector: string.Empty`.  
+  The [empty change vector](../../../client-api/session/configuration/how-to-enable-optimistic-concurrency.mdx#enable-for-specific-document-when-disabled-on-session)
+  tells RavenDB to check that the ID is unused when you call `SaveChanges()`.
+    
+* If the invoice from either example above still exists, the `SaveChanges()` call below throws a `ConcurrencyException`.
+
+    ```csharp
+    using (var session = store.OpenSession())
+    {
+        var invoice = new Invoice { CompanyCode = "acme", BillingMonth = "2026-11" };
+        session.Store(invoice, changeVector: string.Empty, id: "invoices/acme/2026-11");
+        session.SaveChanges();
+    }
+    ```
+    
+---
+    
+**Cluster-wide sessions**  
+    
+* [Cluster-wide sessions](../../../client-api/session/cluster-transaction/overview.mdx) use [Atomic guards](../../../compare-exchange/atomic-guards.mdx) by default.
+  An ID may already have an atomic guard, for example because a cluster-wide transaction wrote the document. 
+  In that case, `SaveChanges()` throws a `ConcurrencyException` if the session stores a document under that ID without loading it first, or if the guard changes after the load.  
+    
+* If the ID has no atomic guard, a cluster-wide write can replace an existing document, such as one created in a single-node session.
+
+* Load the document by ID in the same cluster-wide session before creating or updating it, even if you expect the ID to be unused.
+  An atomic guard can remain after a document is deleted outside a cluster-wide session.  
+  See [Best practice when storing a document in a cluster-wide transaction](../../../compare-exchange/atomic-guards.mdx#best-practice-when-storing-a-document-in-a-cluster-wide-transaction).
+
+</Panel>
